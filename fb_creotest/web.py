@@ -15,7 +15,12 @@ from .analytics import build_results_analytics
 from .algorithms import FORMAT_CONFIGS, VIDEO_EXTENSIONS, budget_defaults, evaluate_metrics
 from .csv_exports import export_test_csv, export_winners_csv
 from .meta_api import MetaApiError, MetaVideoLibrary
+from .meta_sync import MetaSyncScheduler, MetaSyncService
 from .storage import VIDEO_DIR, Database, ensure_data_dirs
+
+
+META_SYNC_SERVICE = MetaSyncService()
+META_SYNC_SCHEDULER = MetaSyncScheduler(META_SYNC_SERVICE)
 
 
 def json_bytes(payload: Any) -> bytes:
@@ -47,6 +52,31 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self.send_json({"videos": self.db.scan_video_folder()})
             elif path == "/api/tests":
                 self.send_json({"tests": self.db.list_tests()})
+            elif path == "/api/meta-settings":
+                settings = self.db.get_meta_settings()
+                self.send_json(
+                    {
+                        "settings": {
+                            "api_version": settings.get("api_version", "v23.0"),
+                            "ad_account_ids": settings.get("ad_account_ids", ""),
+                            "access_token_set": bool(settings.get("access_token")),
+                        }
+                    }
+                )
+            elif path == "/api/meta-sync-status":
+                test_id = None
+                query = urlparse(self.path).query
+                if query:
+                    for part in query.split("&"):
+                        key, _, value = part.partition("=")
+                        if key == "test_id" and value.isdigit():
+                            test_id = int(value)
+                self.send_json(
+                    {
+                        "scheduler": META_SYNC_SCHEDULER.status(),
+                        "logs": self.db.latest_meta_sync_runs(test_id, limit=8),
+                    }
+                )
             elif path.startswith("/api/tests/") and path.endswith("/export-test.csv"):
                 test_id = int(path.split("/")[3])
                 self.send_download(export_test_csv(self.db, test_id))
@@ -91,6 +121,10 @@ class AdminHandler(BaseHTTPRequestHandler):
                         ),
                     }
                 )
+            elif path.startswith("/api/tests/") and path.endswith("/meta-binding"):
+                test_id = int(path.split("/")[3])
+                self.require_test(test_id)
+                self.send_json({"binding": self.db.get_test_meta_binding(test_id)})
             elif path.startswith("/api/tests/"):
                 test_id = int(path.split("/")[3])
                 test = self.require_test(test_id)
@@ -116,6 +150,18 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self.handle_video_upload()
             elif path == "/api/videos/meta-upload":
                 self.handle_meta_upload()
+            elif path == "/api/meta-settings":
+                settings = self.db.save_meta_settings(self.read_json())
+                self.send_json(
+                    {
+                        "ok": True,
+                        "settings": {
+                            "api_version": settings.get("api_version", "v23.0"),
+                            "ad_account_ids": settings.get("ad_account_ids", ""),
+                            "access_token_set": bool(settings.get("access_token")),
+                        },
+                    }
+                )
             elif path.startswith("/api/videos/") and path.endswith("/concept"):
                 video_id = int(path.split("/")[3])
                 payload = self.read_json()
@@ -124,6 +170,13 @@ class AdminHandler(BaseHTTPRequestHandler):
             elif path == "/api/tests":
                 test_id = self.db.create_test_run(self.read_json())
                 self.send_json({"ok": True, "test_id": test_id})
+            elif path.startswith("/api/tests/") and path.endswith("/meta-binding"):
+                test_id = int(path.split("/")[3])
+                binding = self.db.save_test_meta_binding(test_id, self.read_json())
+                self.send_json({"ok": True, "binding": binding})
+            elif path.startswith("/api/tests/") and path.endswith("/sync-meta"):
+                test_id = int(path.split("/")[3])
+                self.send_json(self.handle_meta_sync(test_id))
             elif path.startswith("/api/tests/") and path.endswith("/metrics-upload"):
                 test_id = int(path.split("/")[3])
                 rows, filename = self.read_csv_upload()
@@ -213,6 +266,16 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self.db.update_video_meta(int(video["id"]), meta_status="error", meta_response=error)
                 results.append({"video_id": video["id"], "filename": video["filename"], **error})
         self.send_json({"ok": True, "configured": library.is_configured(), "results": results})
+
+    def handle_meta_sync(self, test_id: int) -> dict[str, Any]:
+        result = META_SYNC_SERVICE.sync_test(test_id, trigger_type="manual")
+        return {
+            "ok": result.ok,
+            "status": result.status,
+            "message": result.message,
+            "rows": result.rows,
+            "details": result.details or {},
+        }
 
     def read_csv_upload(self) -> tuple[list[dict[str, Any]], str | None]:
         parts = self.parse_multipart()
@@ -323,8 +386,12 @@ class AdminHandler(BaseHTTPRequestHandler):
 def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:
     ensure_data_dirs()
     server = ThreadingHTTPServer((host, port), AdminHandler)
+    META_SYNC_SCHEDULER.start()
     print(f"FB CreoTest admin: http://{host}:{port}")
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        META_SYNC_SCHEDULER.stop()
 
 
 APP_HTML = r"""<!doctype html>
@@ -775,6 +842,37 @@ APP_HTML = r"""<!doctype html>
     .status-turn_off { color: var(--red); }
     .status-no_hook { color: var(--amber); }
     .status-watch { color: var(--muted-strong); }
+    .notice {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface-soft);
+      padding: 12px 14px;
+      margin: 0 0 14px;
+      color: var(--muted-strong);
+      display: grid;
+      gap: 4px;
+    }
+    .notice strong { color: var(--text-strong); }
+    .notice.good { border-color: #86efac; background: #f0fdf4; color: var(--green); }
+    .notice.warn { border-color: #fed7aa; background: #fffbeb; color: var(--amber); }
+    .notice.danger { border-color: #fecaca; background: #fff1f2; color: var(--red); }
+    .sync-log {
+      display: grid;
+      gap: 8px;
+      margin: 0 0 14px;
+    }
+    .sync-log-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      background: #fff;
+      padding: 9px 10px;
+      color: var(--muted-strong);
+      font-size: 12px;
+    }
     input[type="checkbox"] {
       width: 18px;
       height: 18px;
@@ -995,6 +1093,51 @@ APP_HTML = r"""<!doctype html>
             </div>
             <button id="refreshAnalytics" class="primary">Обновить аналитику</button>
           </div>
+          <div id="metaSyncNotice" class="notice"></div>
+          <div id="metaSyncLog" class="sync-log"></div>
+          <div class="grid">
+            <div class="col-4">
+              <label>Meta Access Token</label>
+              <input id="metaAccessToken" type="password" placeholder="EAAB...">
+            </div>
+            <div class="col-4">
+              <label>Meta API Version</label>
+              <input id="metaApiVersion" value="v23.0">
+            </div>
+            <div class="col-4">
+              <label>Ad Account IDs</label>
+              <textarea id="metaAdAccountIds" placeholder="act_123456789"></textarea>
+            </div>
+            <div class="col-12 toolbar">
+              <button id="saveMetaSettings">Сохранить Meta настройки</button>
+              <button id="saveMetaBinding">Сохранить ID запуска</button>
+              <button id="syncMetaInsights" class="good">Выгрузить из FB</button>
+            </div>
+            <div class="col-4">
+              <label>Campaign IDs</label>
+              <textarea id="metaCampaignIds"></textarea>
+            </div>
+            <div class="col-4">
+              <label>Ad Set IDs</label>
+              <textarea id="metaAdsetIds"></textarea>
+            </div>
+            <div class="col-4">
+              <label>Ad IDs</label>
+              <textarea id="metaAdIds"></textarea>
+            </div>
+            <div class="col-3">
+              <label>Since</label>
+              <input id="metaSince" type="date">
+            </div>
+            <div class="col-3">
+              <label>Until</label>
+              <input id="metaUntil" type="date">
+            </div>
+            <div class="col-6">
+              <label>Conversion Action Types</label>
+              <textarea id="metaConversionTypes"></textarea>
+            </div>
+          </div>
           <div id="analyticsBody">
             <div class="empty-state">Выберите запуск с импортированными метриками</div>
           </div>
@@ -1004,7 +1147,15 @@ APP_HTML = r"""<!doctype html>
   </main>
 
   <script>
-    const state = { formats: [], videos: [], tests: [], selectedTestId: null, analyticsTestId: null };
+    const state = {
+      formats: [],
+      videos: [],
+      tests: [],
+      selectedTestId: null,
+      analyticsTestId: null,
+      metaSettings: null,
+      metaBinding: null
+    };
     const $ = (id) => document.getElementById(id);
 
     async function api(path, options = {}) {
@@ -1222,6 +1373,140 @@ APP_HTML = r"""<!doctype html>
         : '<div class="empty-state">Сначала создайте запуск и импортируйте метрики</div>';
     }
 
+    function currentAnalyticsTestId() {
+      return $('analyticsTestSelect').value || state.analyticsTestId;
+    }
+
+    function renderMetaSettings(settings) {
+      state.metaSettings = settings;
+      $('metaApiVersion').value = settings.api_version || 'v23.0';
+      $('metaAdAccountIds').value = settings.ad_account_ids || '';
+      $('metaAccessToken').value = '';
+      $('metaAccessToken').placeholder = settings.access_token_set ? 'token saved' : 'EAAB...';
+    }
+
+    function renderMetaBinding(binding) {
+      state.metaBinding = binding;
+      $('metaAdAccountIds').value = binding.ad_account_ids || state.metaSettings?.ad_account_ids || '';
+      $('metaCampaignIds').value = binding.campaign_ids || '';
+      $('metaAdsetIds').value = binding.adset_ids || '';
+      $('metaAdIds').value = binding.ad_ids || '';
+      $('metaSince').value = binding.since || '';
+      $('metaUntil').value = binding.until || '';
+      $('metaConversionTypes').value = binding.conversion_action_types || '';
+    }
+
+    function noticeClass(status) {
+      if (status === 'success') return 'notice good';
+      if (status === 'error') return 'notice danger';
+      if (status === 'skipped') return 'notice warn';
+      return 'notice';
+    }
+
+    function renderMetaSyncStatus(payload) {
+      const scheduler = payload.scheduler || {};
+      const logs = payload.logs || [];
+      const latest = logs[0];
+      const baseText = `Автообновление: каждые ${scheduler.interval_minutes || 30} минут, ${scheduler.window || '08:00-21:00'} ${scheduler.timezone || 'Europe/Nicosia'}.`;
+      const nextText = scheduler.next_sync ? `Следующая попытка: ${scheduler.next_sync}.` : '';
+      const message = latest ? latest.message : 'Последних попыток выгрузки пока нет.';
+      $('metaSyncNotice').className = noticeClass(latest?.status);
+      $('metaSyncNotice').innerHTML = `
+        <strong>${escapeHtml(baseText)}</strong>
+        <span>${escapeHtml(nextText)}</span>
+        <span>${escapeHtml(message)}</span>
+      `;
+      $('metaSyncLog').innerHTML = logs.map((log) => `
+        <div class="sync-log-row">
+          <span><strong>${escapeHtml(log.status)}</strong> · ${escapeHtml(log.trigger_type)} · ${escapeHtml(log.message)}</span>
+          <span>${escapeHtml(log.finished_at || log.started_at || '')}</span>
+        </div>
+      `).join('');
+    }
+
+    function showMetaNotice(status, message) {
+      $('metaSyncNotice').className = noticeClass(status);
+      $('metaSyncNotice').innerHTML = `<strong>${escapeHtml(message)}</strong>`;
+    }
+
+    async function loadMetaSyncStatus(testId = null) {
+      const selected = testId || currentAnalyticsTestId();
+      const suffix = selected ? `?test_id=${encodeURIComponent(selected)}` : '';
+      const data = await api(`/api/meta-sync-status${suffix}`);
+      renderMetaSyncStatus(data);
+    }
+
+    async function loadMetaSettings() {
+      const data = await api('/api/meta-settings');
+      renderMetaSettings(data.settings);
+    }
+
+    async function loadMetaBinding(testId = null) {
+      const selected = testId || currentAnalyticsTestId();
+      if (!selected) return;
+      const data = await api(`/api/tests/${selected}/meta-binding`);
+      renderMetaBinding(data.binding);
+    }
+
+    async function saveMetaSettings() {
+      const payload = {
+        api_version: $('metaApiVersion').value,
+        ad_account_ids: $('metaAdAccountIds').value
+      };
+      if ($('metaAccessToken').value.trim()) {
+        payload.access_token = $('metaAccessToken').value.trim();
+      }
+      const data = await api('/api/meta-settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      renderMetaSettings(data.settings);
+      $('analyticsStatus').textContent = 'Meta настройки сохранены';
+    }
+
+    async function saveMetaBinding() {
+      const selected = currentAnalyticsTestId();
+      if (!selected) return;
+      const payload = {
+        ad_account_ids: $('metaAdAccountIds').value,
+        campaign_ids: $('metaCampaignIds').value,
+        adset_ids: $('metaAdsetIds').value,
+        ad_ids: $('metaAdIds').value,
+        since: $('metaSince').value,
+        until: $('metaUntil').value,
+        conversion_action_types: $('metaConversionTypes').value
+      };
+      const data = await api(`/api/tests/${selected}/meta-binding`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      renderMetaBinding(data.binding);
+      $('analyticsStatus').textContent = 'ID запуска сохранены';
+    }
+
+    async function syncMetaInsights() {
+      const selected = currentAnalyticsTestId();
+      if (!selected) {
+        showMetaNotice('skipped', 'Сначала выберите запуск для аналитики.');
+        return;
+      }
+      await saveMetaSettings();
+      await saveMetaBinding();
+      $('analyticsStatus').textContent = 'Выгрузка из FB...';
+      const result = await api(`/api/tests/${selected}/sync-meta`, { method: 'POST' });
+      if (!result.ok) {
+        $('analyticsStatus').textContent = result.message || 'FB выгрузка не выполнена';
+        showMetaNotice(result.status || 'error', result.message || 'FB выгрузка не выполнена');
+        await loadMetaSyncStatus(selected);
+        return;
+      }
+      $('analyticsStatus').textContent = result.message || `FB выгрузка: ${result.rows} строк`;
+      showMetaNotice('success', result.message || `FB выгрузка: ${result.rows} строк`);
+      await loadAnalytics(selected);
+    }
+
     function recoTable(title, items, kind) {
       const klass = kind === 'good' ? 'good' : kind === 'danger' ? 'danger' : kind === 'warn' ? 'warn' : '';
       const rows = items.map((item) => `
@@ -1389,6 +1674,11 @@ APP_HTML = r"""<!doctype html>
       }
       state.analyticsTestId = String(selected);
       $('analyticsStatus').textContent = 'Обновление...';
+      if (!state.metaSettings) {
+        await loadMetaSettings();
+      }
+      await loadMetaBinding(selected);
+      await loadMetaSyncStatus(selected);
       const data = await api(`/api/tests/${selected}/analytics`);
       renderAnalytics(data);
       $('analyticsStatus').textContent = `Обновлено: #${selected}`;
@@ -1434,8 +1724,21 @@ APP_HTML = r"""<!doctype html>
     $('targetCpa').addEventListener('input', updateFormatDefaults);
     $('scanVideos').addEventListener('click', loadVideos);
     $('refreshTests').addEventListener('click', loadTests);
-    $('refreshAnalytics').addEventListener('click', () => loadAnalytics());
+    $('refreshAnalytics').addEventListener('click', () => {
+      syncMetaInsights().catch((error) => {
+        $('analyticsStatus').textContent = error.message;
+        showMetaNotice('error', error.message);
+      });
+    });
     $('analyticsTestSelect').addEventListener('change', () => loadAnalytics($('analyticsTestSelect').value));
+    $('saveMetaSettings').addEventListener('click', saveMetaSettings);
+    $('saveMetaBinding').addEventListener('click', saveMetaBinding);
+    $('syncMetaInsights').addEventListener('click', () => {
+      syncMetaInsights().catch((error) => {
+        $('analyticsStatus').textContent = error.message;
+        showMetaNotice('error', error.message);
+      });
+    });
     $('selectAllVideos').addEventListener('click', () => {
       document.querySelectorAll('.creative-check').forEach((item) => item.checked = true);
     });
@@ -1493,7 +1796,7 @@ APP_HTML = r"""<!doctype html>
       $('testsStatus').textContent = `Креотест #${data.test_id} создан`;
     });
 
-    Promise.all([loadFormats(), loadVideos(), loadTests()]).catch((error) => {
+    Promise.all([loadFormats(), loadVideos(), loadTests(), loadMetaSettings()]).catch((error) => {
       alert(error.message);
     });
   </script>

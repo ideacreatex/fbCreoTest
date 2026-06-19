@@ -21,6 +21,11 @@ DATA_DIR = ROOT_DIR / "data"
 VIDEO_DIR = DATA_DIR / "videos"
 EXPORT_DIR = DATA_DIR / "exports"
 DB_PATH = DATA_DIR / "creotest.db"
+DEFAULT_CONVERSION_ACTION_TYPES = (
+    "purchase,trial,start_trial,subscribe,subscriptions,omni_purchase,"
+    "mobile_app_purchase,app_custom_event.fb_mobile_purchase,"
+    "offsite_conversion.fb_pixel_purchase,offsite_conversion.fb_pixel_subscribe"
+)
 
 
 def ensure_data_dirs() -> None:
@@ -95,7 +100,9 @@ class Database:
                     imported_at TEXT NOT NULL,
                     source_file TEXT,
                     entity_level TEXT NOT NULL DEFAULT 'ad',
+                    campaign_id TEXT,
                     campaign_name TEXT,
+                    adset_id TEXT,
                     adset_name TEXT,
                     ad_name TEXT,
                     filename TEXT,
@@ -120,6 +127,38 @@ class Database:
                     FOREIGN KEY(video_id) REFERENCES videos(id)
                 );
 
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS test_meta_bindings (
+                    test_id INTEGER PRIMARY KEY,
+                    ad_account_ids TEXT NOT NULL DEFAULT '',
+                    campaign_ids TEXT NOT NULL DEFAULT '',
+                    adset_ids TEXT NOT NULL DEFAULT '',
+                    ad_ids TEXT NOT NULL DEFAULT '',
+                    since TEXT NOT NULL DEFAULT '',
+                    until TEXT NOT NULL DEFAULT '',
+                    conversion_action_types TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY(test_id) REFERENCES test_runs(id)
+                );
+
+                CREATE TABLE IF NOT EXISTS meta_sync_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    test_id INTEGER,
+                    trigger_type TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    rows_synced INTEGER NOT NULL DEFAULT 0,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT NOT NULL,
+                    details_json TEXT NOT NULL DEFAULT '{}',
+                    FOREIGN KEY(test_id) REFERENCES test_runs(id)
+                );
+
                 CREATE TABLE IF NOT EXISTS exports (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     test_id INTEGER NOT NULL,
@@ -130,6 +169,19 @@ class Database:
                 );
                 """
             )
+            self._ensure_column(db, "metrics", "campaign_id", "TEXT")
+            self._ensure_column(db, "metrics", "adset_id", "TEXT")
+
+    def _ensure_column(
+        self,
+        db: sqlite3.Connection,
+        table: str,
+        column: str,
+        definition: str,
+    ) -> None:
+        rows = db.execute(f"PRAGMA table_info({table})").fetchall()
+        if column not in {str(row["name"]) for row in rows}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def scan_video_folder(self) -> list[dict[str, Any]]:
         ensure_data_dirs()
@@ -379,12 +431,13 @@ class Database:
                     """
                     INSERT INTO metrics (
                         test_id, imported_at, source_file, entity_level, campaign_name,
-                        adset_name, ad_name, filename, video_id, meta_video_id, post_id,
-                        ad_id, spend, impressions, clicks, outbound_clicks, conversions,
-                        revenue, cpa, ctr, hook_rate, video_3s_views, thumbstop_rate,
+                        campaign_id, adset_name, adset_id, ad_name, filename, video_id,
+                        meta_video_id, post_id, ad_id, spend, impressions, clicks,
+                        outbound_clicks, conversions, revenue, cpa, ctr, hook_rate,
+                        video_3s_views, thumbstop_rate,
                         hours_since_start, raw_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         test_id,
@@ -392,7 +445,9 @@ class Database:
                         source_file,
                         metric["entity_level"],
                         metric["campaign_name"],
+                        metric["campaign_id"],
                         metric["adset_name"],
+                        metric["adset_id"],
                         metric["ad_name"],
                         metric["filename"],
                         linked_video_id,
@@ -417,6 +472,189 @@ class Database:
                 self._update_test_creative_ids(db, test_id, linked_video_id, metric)
                 count += 1
         return count
+
+    def get_meta_settings(self) -> dict[str, Any]:
+        defaults = {
+            "access_token": "",
+            "api_version": "v23.0",
+            "ad_account_ids": "",
+        }
+        with self.connect() as db:
+            row = db.execute("SELECT value_json FROM settings WHERE key = 'meta'").fetchone()
+        if not row:
+            return defaults
+        try:
+            value = json.loads(str(row["value_json"]))
+        except json.JSONDecodeError:
+            return defaults
+        return {**defaults, **value}
+
+    def save_meta_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        current = self.get_meta_settings()
+        settings = {
+            "access_token": str(payload.get("access_token", current.get("access_token", ""))).strip(),
+            "api_version": str(payload.get("api_version", current.get("api_version", "v23.0"))).strip() or "v23.0",
+            "ad_account_ids": str(payload.get("ad_account_ids", current.get("ad_account_ids", ""))).strip(),
+        }
+        with self.connect() as db:
+            db.execute(
+                """
+                INSERT INTO settings (key, value_json, updated_at)
+                VALUES ('meta', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                """,
+                (json.dumps(settings, ensure_ascii=False), now_iso()),
+            )
+        return settings
+
+    def get_test_meta_binding(self, test_id: int) -> dict[str, Any]:
+        defaults = {
+            "test_id": test_id,
+            "ad_account_ids": "",
+            "campaign_ids": "",
+            "adset_ids": "",
+            "ad_ids": "",
+            "since": "",
+            "until": "",
+            "conversion_action_types": DEFAULT_CONVERSION_ACTION_TYPES,
+            "updated_at": "",
+        }
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM test_meta_bindings WHERE test_id = ?", (test_id,)).fetchone()
+        if not row:
+            return defaults
+        return {**defaults, **dict(row)}
+
+    def save_test_meta_binding(self, test_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        if not self.get_test(test_id):
+            raise ValueError(f"Test {test_id} not found")
+        current = self.get_test_meta_binding(test_id)
+        binding = {
+            "test_id": test_id,
+            "ad_account_ids": str(payload.get("ad_account_ids", current.get("ad_account_ids", ""))).strip(),
+            "campaign_ids": str(payload.get("campaign_ids", current.get("campaign_ids", ""))).strip(),
+            "adset_ids": str(payload.get("adset_ids", current.get("adset_ids", ""))).strip(),
+            "ad_ids": str(payload.get("ad_ids", current.get("ad_ids", ""))).strip(),
+            "since": str(payload.get("since", current.get("since", ""))).strip(),
+            "until": str(payload.get("until", current.get("until", ""))).strip(),
+            "conversion_action_types": str(
+                payload.get("conversion_action_types", current.get("conversion_action_types", ""))
+            ).strip()
+            or DEFAULT_CONVERSION_ACTION_TYPES,
+            "updated_at": now_iso(),
+        }
+        with self.connect() as db:
+            db.execute(
+                """
+                INSERT INTO test_meta_bindings (
+                    test_id, ad_account_ids, campaign_ids, adset_ids, ad_ids,
+                    since, until, conversion_action_types, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(test_id) DO UPDATE SET
+                    ad_account_ids = excluded.ad_account_ids,
+                    campaign_ids = excluded.campaign_ids,
+                    adset_ids = excluded.adset_ids,
+                    ad_ids = excluded.ad_ids,
+                    since = excluded.since,
+                    until = excluded.until,
+                    conversion_action_types = excluded.conversion_action_types,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    test_id,
+                    binding["ad_account_ids"],
+                    binding["campaign_ids"],
+                    binding["adset_ids"],
+                    binding["ad_ids"],
+                    binding["since"],
+                    binding["until"],
+                    binding["conversion_action_types"],
+                    binding["updated_at"],
+                ),
+            )
+        return binding
+
+    def list_syncable_tests(self) -> list[dict[str, Any]]:
+        with self.connect() as db:
+            rows = db.execute(
+                """
+                SELECT tr.id, tr.project_name, tr.format_key, tr.created_at,
+                       tmb.ad_account_ids, tmb.campaign_ids, tmb.adset_ids, tmb.ad_ids,
+                       tmb.since, tmb.until, tmb.conversion_action_types, tmb.updated_at
+                FROM test_runs tr
+                JOIN test_meta_bindings tmb ON tmb.test_id = tr.id
+                WHERE
+                    TRIM(COALESCE(tmb.campaign_ids, '')) <> ''
+                    OR TRIM(COALESCE(tmb.adset_ids, '')) <> ''
+                    OR TRIM(COALESCE(tmb.ad_ids, '')) <> ''
+                ORDER BY tr.created_at DESC
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def record_meta_sync_run(
+        self,
+        *,
+        test_id: int | None,
+        trigger_type: str,
+        status: str,
+        message: str,
+        rows_synced: int,
+        started_at: str,
+        finished_at: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        with self.connect() as db:
+            db.execute(
+                """
+                INSERT INTO meta_sync_runs (
+                    test_id, trigger_type, status, message, rows_synced,
+                    started_at, finished_at, details_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    test_id,
+                    trigger_type,
+                    status,
+                    message,
+                    rows_synced,
+                    started_at,
+                    finished_at,
+                    json.dumps(details or {}, ensure_ascii=False),
+                ),
+            )
+            db.execute(
+                """
+                DELETE FROM meta_sync_runs
+                WHERE id NOT IN (
+                    SELECT id FROM meta_sync_runs ORDER BY started_at DESC, id DESC LIMIT 500
+                )
+                """
+            )
+
+    def latest_meta_sync_runs(self, test_id: int | None = None, limit: int = 10) -> list[dict[str, Any]]:
+        limit = max(1, min(limit, 50))
+        if test_id is None:
+            query = "SELECT * FROM meta_sync_runs ORDER BY started_at DESC, id DESC LIMIT ?"
+            params: tuple[Any, ...] = (limit,)
+        else:
+            query = "SELECT * FROM meta_sync_runs WHERE test_id = ? ORDER BY started_at DESC, id DESC LIMIT ?"
+            params = (test_id, limit)
+        with self.connect() as db:
+            rows = db.execute(query, params).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["details"] = json.loads(str(item.pop("details_json", "{}")))
+            except json.JSONDecodeError:
+                item["details"] = {}
+            result.append(item)
+        return result
 
     def _resolve_video_id_for_metric(
         self,
@@ -559,7 +797,9 @@ def normalize_metric_import(row: dict[str, Any]) -> dict[str, Any]:
     )
     return {
         "entity_level": str(value_by_alias(row, ("entity_level", "level")) or "ad").lower(),
+        "campaign_id": str(value_by_alias(row, ("campaign_id", "campaign id")) or ""),
         "campaign_name": str(value_by_alias(row, ("campaign_name", "campaign name", "campaign")) or ""),
+        "adset_id": str(value_by_alias(row, ("adset_id", "ad set id", "adset id")) or ""),
         "adset_name": str(value_by_alias(row, ("adset_name", "ad set name", "adset")) or ""),
         "ad_name": str(value_by_alias(row, ("ad_name", "ad name", "ad")) or ""),
         "filename": str(value_by_alias(row, ("filename", "creative file", "video file")) or ""),
