@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+
+data/creotest.db
+data/exports/*
+data/videos/*
+!data/exports/.gitkeep
+!data/videos/.gitkeep
