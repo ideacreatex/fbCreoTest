@@ -118,6 +118,7 @@ class AdminHandler(BaseHTTPRequestHandler):
                             float(test["target_cpa"]),
                             int(test["test_days"]),
                             metrics,
+                            str(test.get("created_at") or ""),
                         ),
                     }
                 )
@@ -796,6 +797,10 @@ APP_HTML = r"""<!doctype html>
       padding: 14px;
       min-height: 94px;
     }
+    .kpi-card.good { border-color: #86efac; background: #f0fdf4; }
+    .kpi-card.warn { border-color: #fed7aa; background: #fffbeb; }
+    .kpi-card.danger { border-color: #fecaca; background: #fff1f2; }
+    .kpi-card.neutral { background: var(--surface-soft); }
     .kpi-label {
       color: var(--muted);
       font-size: 11px;
@@ -822,6 +827,169 @@ APP_HTML = r"""<!doctype html>
       gap: 14px;
       align-items: start;
     }
+    .decision-hero {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow-soft);
+      padding: 18px;
+      margin-bottom: 16px;
+      display: grid;
+      gap: 14px;
+    }
+    .decision-hero.good { border-color: #86efac; background: linear-gradient(180deg, #f0fdf4 0%, #fff 72%); }
+    .decision-hero.warn { border-color: #fed7aa; background: linear-gradient(180deg, #fffbeb 0%, #fff 72%); }
+    .decision-hero.danger { border-color: #fecaca; background: linear-gradient(180deg, #fff1f2 0%, #fff 72%); }
+    .decision-hero.neutral { background: var(--surface-soft); }
+    .decision-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+    .decision-title {
+      display: grid;
+      gap: 6px;
+      max-width: 820px;
+    }
+    .decision-title h3 {
+      margin: 0;
+      color: var(--text-strong);
+      font-size: 22px;
+      line-height: 1.15;
+      letter-spacing: 0;
+    }
+    .decision-title p {
+      margin: 0;
+      color: var(--muted-strong);
+      max-width: 760px;
+    }
+    .decision-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .progress-block {
+      display: grid;
+      gap: 7px;
+      min-width: 220px;
+    }
+    .progress-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      color: var(--muted-strong);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .progress-track {
+      height: 9px;
+      border-radius: 999px;
+      background: #e8edf5;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--blue);
+    }
+    .decision-list {
+      display: grid;
+      gap: 8px;
+    }
+    .decision-row {
+      display: grid;
+      grid-template-columns: minmax(120px, .45fr) minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+      border-top: 1px solid var(--line);
+      padding-top: 10px;
+      color: var(--muted-strong);
+    }
+    .decision-row strong {
+      color: var(--text-strong);
+      font-size: 13px;
+    }
+    .check-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .check-item {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      padding: 12px;
+      display: grid;
+      gap: 4px;
+      box-shadow: var(--shadow-soft);
+    }
+    .check-item.good { border-color: #86efac; background: #f0fdf4; }
+    .check-item.warn { border-color: #fed7aa; background: #fffbeb; }
+    .check-item.danger { border-color: #fecaca; background: #fff1f2; }
+    .check-label {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+    .check-value {
+      color: var(--text-strong);
+      font-size: 16px;
+      font-weight: 800;
+      line-height: 1.2;
+    }
+    .score-cell {
+      min-width: 94px;
+      display: grid;
+      gap: 6px;
+    }
+    .score-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 800;
+      color: var(--text-strong);
+    }
+    .score-track {
+      height: 7px;
+      border-radius: 999px;
+      background: #e8edf5;
+      overflow: hidden;
+    }
+    .score-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--blue);
+    }
+    .score-fill.good, .progress-fill.good { background: var(--green); }
+    .score-fill.warn, .progress-fill.warn { background: #f59e0b; }
+    .score-fill.danger, .progress-fill.danger { background: var(--red); }
+    .metric-chip {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      font-size: 12px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .metric-chip.good { color: var(--green); border-color: #86efac; background: #f0fdf4; }
+    .metric-chip.warn { color: var(--amber); border-color: #fed7aa; background: #fffbeb; }
+    .metric-chip.danger { color: var(--red); border-color: #fecaca; background: #fff1f2; }
+    tr.row-good td { background: #f8fff9; }
+    tr.row-danger td { background: #fff8f8; }
+    tr.row-warn td { background: #fffdf5; }
+    table.analytics-table { min-width: 1100px; }
     .bar-cell {
       display: grid;
       gap: 6px;
@@ -840,7 +1008,7 @@ APP_HTML = r"""<!doctype html>
     }
     .status-winner { color: var(--green); }
     .status-turn_off { color: var(--red); }
-    .status-no_hook { color: var(--amber); }
+    .status-no_hook { color: var(--red); }
     .status-watch { color: var(--muted-strong); }
     .notice {
       border: 1px solid var(--line);
@@ -919,6 +1087,8 @@ APP_HTML = r"""<!doctype html>
       .right { margin-left: 0; }
       .analytics-controls { grid-template-columns: 1fr; }
       .analytics-grid { grid-template-columns: 1fr; }
+      .decision-row { grid-template-columns: 1fr; gap: 4px; }
+      .decision-meta { justify-content: flex-start; }
     }
   </style>
 </head>
@@ -1197,9 +1367,28 @@ APP_HTML = r"""<!doctype html>
       return {
         winner: 'good',
         turn_off: 'danger',
-        no_hook: 'warn',
-        watch: ''
+        no_hook: 'danger',
+        watch: 'warn'
       }[status] || '';
+    }
+
+    function kindClass(kind) {
+      return ['good', 'warn', 'danger', 'neutral'].includes(kind) ? kind : '';
+    }
+
+    function scoreCell(score, kind = '') {
+      const safeScore = Math.max(0, Math.min(100, Number(score || 0)));
+      const klass = kindClass(kind);
+      return `
+        <div class="score-cell">
+          <div class="score-top"><span>${safeScore}</span><span class="muted small">/100</span></div>
+          <div class="score-track"><div class="score-fill ${klass}" style="width:${safeScore}%"></div></div>
+        </div>
+      `;
+    }
+
+    function metricChip(value, kind, formatter) {
+      return `<span class="metric-chip ${kindClass(kind)}">${formatter(value)}</span>`;
     }
 
     function sizeLabel(bytes) {
@@ -1546,9 +1735,9 @@ APP_HTML = r"""<!doctype html>
       document.querySelector('[data-tab="tests"]').click();
     }
 
-    function kpiCard(label, value, note = '') {
+    function kpiCard(label, value, note = '', kind = '') {
       return `
-        <div class="kpi-card">
+        <div class="kpi-card ${kindClass(kind)}">
           <div class="kpi-label">${escapeHtml(label)}</div>
           <div class="kpi-value">${escapeHtml(value)}</div>
           <div class="kpi-note">${escapeHtml(note)}</div>
@@ -1556,9 +1745,64 @@ APP_HTML = r"""<!doctype html>
       `;
     }
 
+    function decisionHero(analytics) {
+      const verdict = analytics.verdict || {};
+      const summary = analytics.summary || {};
+      const rules = analytics.rule_context || {};
+      const progress = Math.max(0, Math.min(100, Number(summary.test_progress_pct || 0)));
+      const progressKind = verdict.kind === 'danger' ? 'danger' : progress >= 100 ? 'good' : progress >= 25 ? 'warn' : '';
+      return `
+        <div class="decision-hero ${kindClass(verdict.kind)}">
+          <div class="decision-top">
+            <div class="decision-title">
+              <span class="pill ${kindClass(verdict.kind)}">${escapeHtml(verdict.title || 'Вердикт')}</span>
+              <h3>${escapeHtml(verdict.summary || '')}</h3>
+              <p>${escapeHtml(verdict.next_step || '')}</p>
+            </div>
+            <div class="decision-meta">
+              <span class="pill">Target CPA ${fmtMoney(summary.target_cpa)}</span>
+              <span class="pill">8h hook-check</span>
+              <span class="pill">${escapeHtml(rules.final_window_label || '')}</span>
+            </div>
+          </div>
+          <div class="progress-block">
+            <div class="progress-row">
+              <span>Зрелость теста</span>
+              <span>${Number(summary.max_hours || 0).toFixed(1)}h / ${Number(summary.final_hours || 0).toFixed(0)}h</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill ${progressKind}" style="width:${progress}%"></div></div>
+          </div>
+          <div class="decision-list">
+            <div class="decision-row">
+              <strong>Лучший креатив</strong>
+              <span>${summary.best_creative ? `${escapeHtml(summary.best_creative)} · score ${Number(summary.best_creative_score || 0)}/100` : 'Пока нет данных'}</span>
+            </div>
+            <div class="decision-row">
+              <strong>Правило бюджета</strong>
+              <span>Тестовая группа: ${fmtMoney(rules.adset_daily_budget || 0)} в день, то есть 3x target CPA. Боевая кампания: минимум ${fmtMoney(rules.battle_weekly_minimum || 0)} в неделю.</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function qualityChecks(checks) {
+      return `
+        <div class="check-grid">
+          ${(checks || []).map((check) => `
+            <div class="check-item ${kindClass(check.kind)}">
+              <div class="check-label">${escapeHtml(check.label)}</div>
+              <div class="check-value">${escapeHtml(check.value)}</div>
+              <div class="muted small">${escapeHtml(check.note || '')}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
     function analyticsGroupRows(groups) {
       return groups.map((group) => `
-        <tr>
+        <tr class="row-${statusKind(group.status)}">
           <td><span class="pill ${statusKind(group.status)}">${escapeHtml(group.name)}</span></td>
           <td>${escapeHtml(statusLabel(group.status))}</td>
           <td>${group.entities}</td>
@@ -1578,30 +1822,57 @@ APP_HTML = r"""<!doctype html>
 
     function analyticsEntityRows(entities) {
       return entities.map((entity) => `
-        <tr>
+        <tr class="row-${kindClass(entity.signal_kind || statusKind(entity.status))}">
           <td>
-            <strong>${escapeHtml(entity.name)}</strong>
+            <strong>#${entity.rank} ${escapeHtml(entity.name)}</strong>
             <div class="muted small">${escapeHtml(entity.group_name)}</div>
           </td>
           <td><span class="pill ${statusKind(entity.status)}">${escapeHtml(statusLabel(entity.status))}</span></td>
+          <td>${scoreCell(entity.score, entity.signal_kind)}</td>
           <td>${fmtMoney(entity.spend)}</td>
           <td>${fmtNumber(entity.conversions)}</td>
-          <td>${fmtMoney(entity.cpa)}</td>
-          <td>${fmtPercent(entity.ctr)}</td>
-          <td>${fmtPercent(entity.hook_rate)}</td>
-          <td>${escapeHtml(entity.reason || '')}</td>
+          <td>${metricChip(entity.cpa, entity.cpa_kind, fmtMoney)}</td>
+          <td>${metricChip(entity.ctr, entity.ctr_kind, fmtPercent)}</td>
+          <td>${metricChip(entity.hook_rate, entity.hook_kind, fmtPercent)}</td>
+          <td>
+            <span class="pill ${kindClass(entity.signal_kind)}">${escapeHtml(entity.signal_label || '')}</span>
+            <div class="muted small">${Number(entity.confidence || 0)}% уверенность · ${escapeHtml(entity.maturity_label || '')}</div>
+          </td>
+          <td>
+            <strong>${escapeHtml(entity.buyer_action || '')}</strong>
+            <div class="muted small">${escapeHtml(entity.reason || '')}</div>
+          </td>
         </tr>
       `).join('');
     }
 
     function analyticsDecisionCards(decisionMix) {
-      return decisionMix.map((item) => `
-        <div class="item">
-          <h3>${escapeHtml(item.label)}</h3>
-          <strong>${item.count}</strong>
-          <div class="muted small">${fmtMoney(item.spend)} spend · ${fmtNumber(item.conversions)} conv</div>
+      return `
+        <div class="decision-list">
+          ${decisionMix.map((item) => `
+            <div class="decision-row">
+              <strong><span class="pill ${statusKind(item.key)}">${escapeHtml(item.label)}</span></strong>
+              <span>${item.count} шт. · ${fmtMoney(item.spend)} spend · ${fmtNumber(item.conversions)} conv · CPA ${fmtMoney(item.cpa)}</span>
+            </div>
+          `).join('')}
         </div>
-      `).join('');
+      `;
+    }
+
+    function compactEntityList(items) {
+      return `
+        <div class="decision-list">
+          ${(items || []).map((item) => `
+            <div class="decision-row">
+              <strong>#${item.rank} ${escapeHtml(item.name)}</strong>
+              <span>
+                <span class="pill ${kindClass(item.signal_kind)}">${escapeHtml(item.signal_label || statusLabel(item.status))}</span>
+                ${fmtMoney(item.spend)} spend · ${fmtNumber(item.conversions)} conv · CPA ${fmtMoney(item.cpa)}
+              </span>
+            </div>
+          `).join('') || '<div class="empty-state">Нет данных</div>'}
+        </div>
+      `;
     }
 
     function renderAnalytics(data) {
@@ -1614,13 +1885,19 @@ APP_HTML = r"""<!doctype html>
       const cpaNote = summary.cpa
         ? `${summary.cpa_vs_target_pct > 0 ? '+' : ''}${summary.cpa_vs_target_pct.toFixed(2)}% к target CPA`
         : `target ${fmtMoney(summary.target_cpa)}`;
+      const cpaKind = !summary.cpa ? 'neutral' : summary.cpa <= summary.target_cpa ? 'good' : summary.cpa <= summary.target_cpa * 1.2 ? 'warn' : 'danger';
+      const hookKind = summary.hook_rate >= 25 ? 'good' : summary.hook_rate >= 15 ? 'warn' : summary.hook_rate > 0 ? 'danger' : 'neutral';
+      const ctrKind = summary.ctr >= 1 ? 'good' : summary.ctr >= 0.65 ? 'warn' : 'danger';
+      const conversionKind = summary.conversions >= 3 ? 'good' : summary.conversions >= 1 ? 'warn' : 'danger';
       $('analyticsBody').innerHTML = `
+        ${decisionHero(analytics)}
+        ${qualityChecks(analytics.quality_checks)}
         <div class="kpi-grid">
-          ${kpiCard('Spend', fmtMoney(summary.spend), `${summary.entities} сущностей · ${summary.raw_rows} строк`)}
-          ${kpiCard('Conversions', fmtNumber(summary.conversions), `CVR click->conv ${fmtPercent(summary.click_to_conversion)}`)}
-          ${kpiCard('CPA', fmtMoney(summary.cpa), cpaNote)}
-          ${kpiCard('CTR', fmtPercent(summary.ctr), `${fmtNumber(summary.impressions)} impressions`)}
-          ${kpiCard('Hook Rate', fmtPercent(summary.hook_rate), `${fmtNumber(summary.clicks)} clicks`)}
+          ${kpiCard('Spend', fmtMoney(summary.spend), `${summary.entities} сущностей · ${summary.raw_rows} строк`, 'neutral')}
+          ${kpiCard('Conversions', fmtNumber(summary.conversions), `CVR click->conv ${fmtPercent(summary.click_to_conversion)}`, conversionKind)}
+          ${kpiCard('CPA', fmtMoney(summary.cpa), cpaNote, cpaKind)}
+          ${kpiCard('CTR', fmtPercent(summary.ctr), `${fmtNumber(summary.impressions)} impressions`, ctrKind)}
+          ${kpiCard('Hook Rate', fmtPercent(summary.hook_rate), `${fmtNumber(summary.clicks)} clicks`, hookKind)}
           ${kpiCard('ROAS', String(summary.roas.toFixed(2)), `${fmtMoney(summary.revenue)} revenue`)}
         </div>
         <div class="analytics-grid">
@@ -1635,11 +1912,11 @@ APP_HTML = r"""<!doctype html>
               </div>
             </div>
             <div class="reco-card">
-              <h3>Сущности</h3>
+              <h3>Креативы и решение</h3>
               <div class="table-wrap">
-                <table>
-                  <thead><tr><th>Ad</th><th>Статус</th><th>Spend</th><th>Conv</th><th>CPA</th><th>CTR</th><th>Hook</th><th>Reason</th></tr></thead>
-                  <tbody>${analyticsEntityRows(analytics.entities) || '<tr><td colspan="8" class="muted">Нет данных</td></tr>'}</tbody>
+                <table class="analytics-table">
+                  <thead><tr><th>Креатив</th><th>Решение</th><th>Score</th><th>Spend</th><th>Conv</th><th>CPA</th><th>CTR</th><th>Hook</th><th>Сигнал</th><th>Что делать</th></tr></thead>
+                  <tbody>${analyticsEntityRows(analytics.entities) || '<tr><td colspan="10" class="muted">Нет данных</td></tr>'}</tbody>
                 </table>
               </div>
             </div>
@@ -1647,19 +1924,15 @@ APP_HTML = r"""<!doctype html>
           <div>
             <div class="reco-card">
               <h3>Decision Mix</h3>
-              <div class="cards">${analyticsDecisionCards(analytics.decision_mix)}</div>
+              ${analyticsDecisionCards(analytics.decision_mix)}
+            </div>
+            <div class="reco-card">
+              <h3>Топ по силе сигнала</h3>
+              ${compactEntityList(analytics.leaderboard.slice(0, 5))}
             </div>
             <div class="reco-card">
               <h3>Топ по расходу</h3>
-              <div class="cards">
-                ${analytics.top_spend.map((item) => `
-                  <div class="item">
-                    <h3>${escapeHtml(item.name)}</h3>
-                    <span class="pill ${statusKind(item.status)}">${escapeHtml(statusLabel(item.status))}</span>
-                    <div class="muted small">${fmtMoney(item.spend)} · CPA ${fmtMoney(item.cpa)}</div>
-                  </div>
-                `).join('') || '<div class="empty-state">Нет данных</div>'}
-              </div>
+              ${compactEntityList(analytics.top_spend)}
             </div>
           </div>
         </div>

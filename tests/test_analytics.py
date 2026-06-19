@@ -43,6 +43,58 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(analytics["summary"]["conversions"], 2)
         self.assertEqual(analytics["summary"]["cpa"], 10)
         self.assertEqual(analytics["top_winners"][0]["name"], "creative latest")
+        self.assertEqual(analytics["verdict"]["kind"], "good")
+        self.assertEqual(analytics["leaderboard"][0]["signal_label"], "Сильный кандидат")
+
+    def test_analytics_marks_early_result_as_not_final(self) -> None:
+        analytics = build_results_analytics(
+            "mobile_ios_appstore",
+            20,
+            4,
+            [
+                {
+                    "id": 1,
+                    "imported_at": "2026-06-19T10:00:00+00:00",
+                    "ad_id": "ad-early",
+                    "ad_name": "early hook",
+                    "spend": 6,
+                    "impressions": 600,
+                    "clicks": 12,
+                    "conversions": 0,
+                    "video_3s_views": 180,
+                    "hours_since_start": 4,
+                }
+            ],
+        )
+
+        self.assertEqual(analytics["verdict"]["kind"], "neutral")
+        self.assertEqual(analytics["verdict"]["title"], "Еще рано делать вывод")
+        self.assertEqual(analytics["entities"][0]["maturity_label"], "Рано")
+
+    def test_analytics_marks_negative_full_window_as_significant(self) -> None:
+        analytics = build_results_analytics(
+            "mobile_ios_appstore",
+            15,
+            4,
+            [
+                {
+                    "id": 1,
+                    "imported_at": "2026-06-19T10:00:00+00:00",
+                    "ad_id": "ad-bad",
+                    "ad_name": "spent no trial",
+                    "spend": 48,
+                    "impressions": 4000,
+                    "clicks": 14,
+                    "conversions": 0,
+                    "video_3s_views": 200,
+                    "hours_since_start": 100,
+                }
+            ],
+        )
+
+        self.assertEqual(analytics["verdict"]["kind"], "danger")
+        self.assertEqual(analytics["entities"][0]["signal_label"], "Значимый минус")
+        self.assertEqual(analytics["entities"][0]["signal_kind"], "danger")
 
 
 if __name__ == "__main__":
