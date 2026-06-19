@@ -1,0 +1,49 @@
+# FB CreoTest Admin
+
+Локальная Python-админка для автоматизации Meta креотестов по трем форматам:
+
+- FB mobile iOS -> App Store
+- FB mobile iOS web redirect -> App Store
+- FB web -> Website
+
+## Запуск
+
+```bash
+python3 main.py
+```
+
+Откройте `http://127.0.0.1:8765`.
+
+## Папки
+
+- `data/videos/` - локальная библиотека видео.
+- `data/exports/` - CSV для Meta.
+- `data/creotest.db` - SQLite-хранилище запусков, видео и метрик.
+
+## Meta Video Library
+
+Для реальной загрузки креативов в Meta задайте переменные окружения:
+
+```bash
+export META_ACCESS_TOKEN="..."
+export META_AD_ACCOUNT_ID="act_1234567890"
+export META_API_VERSION="v23.0"
+```
+
+Если токены не заданы, кнопка загрузки в FB библиотеку работает в dry-run и фиксирует статус в админке.
+
+## Метрики
+
+В запуск можно импортировать CSV из Ads Manager/Appsflyer. Поддерживаются разные названия колонок:
+
+- `Campaign Name`, `Ad Set Name`, `Ad Name`
+- `Spend` / `Amount Spent`
+- `Impressions`, `Clicks`, `Outbound Clicks`
+- `Purchases`, `Trials`, `Conversions`, `Results`
+- `CPA`, `Cost per Result`, `Cost per Purchase`, `Cost per Trial`
+- `CTR`, `Hook Rate`, `3-second video views`
+- `Post ID`, `Ad ID`, `Video ID`
+- `Hours Since Start`
+
+CSV победителей всегда формируется под перенос через `Use Existing Post`: новый креатив не создается, используется `Post ID` или `Ad ID` из импортированных метрик.
+# fbCreoTest
